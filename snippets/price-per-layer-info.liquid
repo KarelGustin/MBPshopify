@@ -1,0 +1,62 @@
+{%- doc -%}
+  Toont prijs per laag als secundaire info in add-to-cart component
+  Gebruikt metafield custom.m2_per_laag
+{%- enddoc -%}
+
+{% liquid
+  assign product = closest.product
+  assign variant = product.selected_or_first_available_variant
+  assign m2_per_laag = product.metafields.custom.m2_per_laag.value | default: 1
+  
+  # Alleen tonen als metafield bestaat
+  if m2_per_laag == blank or m2_per_laag == 0
+    assign show_price_per_layer = false
+  else
+    assign show_price_per_layer = true
+  endif
+  
+  if show_price_per_layer
+    # Bereken prijs per laag (Shopify prijzen zijn in centen)
+    assign price_per_layer = variant.price | divided_by: m2_per_laag
+    
+    # Format prijzen
+    if settings.currency_code_enabled_product_pages
+      assign price_per_layer_formatted = price_per_layer | money_with_currency
+    else
+      assign price_per_layer_formatted = price_per_layer | money
+    endif
+  endif
+%}
+
+{% if show_price_per_layer %}
+  <div class="price-per-layer-info">
+    <span class="price-per-layer-info__label">{{ 'products.product.price_per_layer' | t | default: 'Prijs per laag:' }}</span>
+    <span class="price-per-layer-info__value" ref="pricePerLayerValue">{{ price_per_layer_formatted }}</span>
+  </div>
+{% endif %}
+
+{% stylesheet %}
+  .price-per-layer-info {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-xs);
+    font-size: var(--font-size--sm);
+    color: var(--color-foreground-secondary);
+    margin-block-end: var(--gap-xs);
+    padding: var(--padding-xs) var(--padding-sm);
+    background-color: rgb(var(--color-foreground-rgb) / 0.02);
+    border-radius: var(--border-radius);
+    transition: background-color var(--animation-speed) var(--animation-easing);
+  }
+  
+  .price-per-layer-info__label {
+    font-weight: var(--font-body--weight);
+    color: var(--color-foreground-secondary);
+  }
+  
+  .price-per-layer-info__value {
+    font-weight: 600;
+    color: var(--color-foreground);
+  }
+{% endstylesheet %}
+

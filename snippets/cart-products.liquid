@@ -1,0 +1,1419 @@
+{% liquid
+  assign block_settings = block.settings
+%}
+
+<script
+  src="{{ 'component-cart-items.js' | asset_url }}"
+  type="module"
+  fetchpriority="low"
+></script>
+<script
+  src="{{ 'component-cart-quantity-selector.js' | asset_url }}"
+  type="module"
+  fetchpriority="low"
+></script>
+<script
+  src="{{ 'volume-pricing-info.js' | asset_url }}"
+  type="module"
+  fetchpriority="low"
+></script>
+
+<div
+  {{ block.shopify_attributes }}
+  class="cart-items__wrapper"
+  {% if settings.product_title_case == 'uppercase' %}
+    style="--product-title-case: uppercase;"
+  {% endif %}
+>
+  {% if cart.empty? %}
+    {%- if shop.customer_accounts_enabled and customer == null -%}
+      <p>
+        {{ 'actions.log_in_html' | t: link: routes.account_login_url }}
+      </p>
+    {%- endif -%}
+
+    <a
+      class="button cart-items__empty-button"
+      href="{{ settings.empty_cart_button_link | default: routes.all_products_collection_url }}"
+    >
+      {{ 'actions.continue_shopping' | t }}
+    </a>
+  {%- else -%}
+    <span
+      class="visually-hidden"
+      ref="cartItemCount"
+      aria-hidden="true"
+    >
+      {{- cart.item_count -}}
+    </span>
+    <form
+      action="{{ routes.cart_url }}"
+      class="cart-form"
+      id="cart-form"
+      method="post"
+    >
+      <div
+        class="cart-items spacing-style{% if block_settings.dividers %} cart-items--dividers{% endif %}"
+        style="{%  render 'spacing-style', settings: block_settings %} --cart-items-gap:{{ block_settings.gap | append: "px" }};"
+      >
+        <div
+          class="cart-items__list"
+          role="list"
+        >
+          <div class="visually-hidden" role="status" aria-live="polite">
+            {{ 'content.cart_total' | t }}
+            <span>{{ cart.total_price | money_with_currency }}</span>
+          </div>
+
+          {% for item in cart.items %}
+            {%- liquid
+              assign m2_per_laag = item.product.metafields.custom.m2_per_laag.value | default: 0
+              if m2_per_laag != blank and m2_per_laag > 0
+                assign show_m2_calculator = true
+                assign layers = item.quantity
+                assign m2_total = layers | times: m2_per_laag
+                # variant.price = prijs per laag
+                # Totaalprijs = prijs per laag × aantal lagen
+                assign total_price = item.variant.price | times: layers
+                
+                # Bereken prijs per m²: prijs per laag / m² per laag
+                assign price_per_m2 = item.variant.price | divided_by: m2_per_laag
+                assign compare_at_price_per_m2 = 0
+                assign is_on_sale = false
+                if item.variant.compare_at_price > item.variant.price
+                  assign compare_at_price_per_m2 = item.variant.compare_at_price | divided_by: m2_per_laag
+                  assign is_on_sale = true
+                endif
+              else
+                assign show_m2_calculator = false
+              endif
+            -%}
+            <div
+              class="cart-item-card{% if show_m2_calculator %} cart-item-card--with-m2{% endif %}{% if item.parent_relationship.parent != null %} cart-items__nested-line{% endif %}"
+              role="listitem"
+              ref="cartItemRows[]"
+              data-parent-key="{{ item.parent_relationship.parent.key }}"
+              data-key="{{ item.key }}"
+            >
+              <div class="cart-item-card__main">
+                {% if item.image -%}
+                  {% liquid
+                    assign ratio = 1
+                    assign border_opacity = settings.cart_thumbnail_border_opacity | divided_by: 100.0
+                    assign border_override = '--border-width: [cart_thumbnail_border_width]px; --border-style: [cart_thumbnail_border_style]; --border-color: rgb(var(--color-border-rgb) / [cart_thumbnail_border_opacity]); --border-radius: [cart_thumbnail_border_radius]px;' | replace: '[cart_thumbnail_border_width]', settings.cart_thumbnail_border_width | replace: '[cart_thumbnail_border_style]', settings.cart_thumbnail_border | replace: '[cart_thumbnail_border_opacity]', border_opacity | replace: '[cart_thumbnail_border_radius]', settings.cart_thumbnail_border_radius
+
+                    if settings.cart_thumbnail_border_radius > 0
+                      assign border_override = border_override | append: ' overflow: hidden;'
+                    endif
+                    if block_settings.image_ratio == 'portrait'
+                      assign ratio = 0.8
+                    elsif block_settings.image_ratio == 'adapt'
+                      assign ratio = item.image.aspect_ratio
+                    endif
+                  %}
+                  <a
+                    href="{{ item.url }}"
+                    class="cart-item-card__image"
+                    style="--ratio:{{ ratio }};"
+                  >
+                    {%- liquid
+                      echo item.image | image_url: width: 250 | image_tag: class: 'cart-items__media-image border-style', style: border_override
+                    -%}
+                  </a>
+                {%- endif %}
+                
+                <div class="cart-item-card__info">
+                  <div class="cart-item-card__header-info">
+                    <h3 class="cart-item-card__title">
+                      <a
+                        href="{{ item.url }}"
+                        class="cart-items__title"
+                        {% if item.parent_relationship.parent != null %}
+                          aria-label="{{ 'accessibility.nested_product' | t: product_title: item.product.title, parent_title: item.parent_relationship.parent.title | escape }}"
+                        {% endif %}
+                      >
+                        {{- item.product.title -}}
+                      </a>
+                    </h3>
+                    {% if item.product.vendor and block_settings.vendor %}
+                      <p class="cart-item-card__vendor">
+                        {{ item.product.vendor }}
+                      </p>
+                    {% endif %}
+
+                    {%- if item.product.has_only_default_variant == false
+                      or item.properties.size != 0
+                      or item.selling_plan_allocation != null
+                    -%}
+                      <dl class="cart-items__variants">
+                        {%- if item.product.has_only_default_variant == false and item.item_components.size == 0 -%}
+                          {%- for option in item.options_with_values -%}
+                            <div class="cart-items__variant">
+                              <dt class="visually-hidden">{{ option.name }}:</dt>
+                              <dd>
+                                {{- option.value -}}
+                                {%- if forloop.last != true %},&nbsp;{% endif -%}
+                              </dd>
+                            </div>
+                          {%- endfor -%}
+                        {%- endif -%}
+
+                        {%- for property in item.properties -%}
+                          {%- assign property_first_char = property.first | slice: 0 -%}
+                          {%- if property.last != blank and property_first_char != '_' -%}
+                            <div class="cart-items__properties">
+                              <dt>{{ property.first }}:</dt>
+                              <dd>
+                                {%- if property.last contains '/uploads/' -%}
+                                  <a href="{{ property.last }}">{{ property.last | split: '/' | last }}</a>
+                                {%- else -%}
+                                  {{ property.last }}
+                                {%- endif -%}
+                              </dd>
+                            </div>
+                          {%- endif -%}
+                        {%- endfor -%}
+                      </dl>
+
+                      {% if item.selling_plan_allocation %}
+                        <p class="cart-item-card__selling-plan">{{ item.selling_plan_allocation.selling_plan.name }}</p>
+                      {% endif %}
+                    {%- endif -%}
+
+                    {%- if item.item_components.size != 0 -%}
+                      <ul class="cart-items__bundle list-unstyled">
+                        {%- for component in item.item_components -%}
+                          <li>
+                            {{- component.title -}}
+                            {%- if component.quantity > 1 -%}
+                              <span> × {{ component.quantity }}</span>
+                            {%- endif -%}
+                          </li>
+                        {%- endfor -%}
+                      </ul>
+                    {%- endif -%}
+
+                    {% if item.line_level_discount_allocations.size > 0 %}
+                      <ul class="cart-item-card__discounts list-unstyled" role="list">
+                        {%- for discount in item.line_level_discount_allocations -%}
+                          <li>{{ discount.discount_application.title | escape }}</li>
+                        {%- endfor -%}
+                      </ul>
+                    {% endif %}
+                  </div>
+
+                  <div class="cart-item-card__price-info">
+                    <div class="cart-item-card__unit-price{% if show_m2_calculator and is_on_sale %} cart-item-card__unit-price--sale{% endif %}">
+                      <span class="cart-item-card__unit-price-label">{{ 'products.product.per_m2' | t | default: 'per m²' }}</span>
+                      {% if show_m2_calculator %}
+                        {%- comment -%} Toon prijs per m² (berekend van prijs per laag) {%- endcomment -%}
+                        {% if is_on_sale %}
+                          <span class="visually-hidden">{{ 'content.price_sale' | t }}</span>
+                          <span class="cart-item-card__price-value">{{ price_per_m2 | money }}</span>
+                          <span class="visually-hidden">{{ 'content.price_regular' | t }}</span>
+                          <s class="compare-at-price" style="font-size: var(--cart-font-size--2xs);">{{ compare_at_price_per_m2 | money }}</s>
+                        {% else %}
+                          <span class="visually-hidden">{{ 'content.price' | t }}</span>
+                          <span class="cart-item-card__price-value">{{ price_per_m2 | money }}</span>
+                        {% endif %}
+                      {% else %}
+                        {%- comment -%} Normale prijs voor producten zonder m² calculator {%- endcomment -%}
+                        {% if item.original_price != item.final_price %}
+                          <span class="visually-hidden">{{ 'content.price_sale' | t }}</span>
+                          <span class="cart-item-card__price-value">{{ item.final_price | money }}</span>
+                          <span class="visually-hidden">{{ 'content.price_regular' | t }}</span>
+                          <s class="compare-at-price" style="font-size: var(--cart-font-size--2xs);">
+                            {% if item.variant.compare_at_price > item.original_price %}
+                              {{ item.variant.compare_at_price | money }}
+                            {% else %}
+                              {{ item.original_price | money }}
+                            {% endif %}
+                          </s>
+                        {% else %}
+                          {% if item.variant.compare_at_price > item.original_price %}
+                            <span class="visually-hidden">{{ 'content.price_sale' | t }}</span>
+                          {% else %}
+                            <span class="visually-hidden">{{ 'content.price' | t }}</span>
+                          {% endif %}
+                          <span class="cart-item-card__price-value">{{ item.original_price | money }}</span>
+                          {% if item.variant.compare_at_price > item.original_price %}
+                            <span class="visually-hidden">{{ 'content.price_regular' | t }}</span>
+                            <s class="compare-at-price" style="font-size: var(--cart-font-size--2xs);">{{ item.variant.compare_at_price | money }}</s>
+                          {% endif %}
+                        {% endif %}
+                      {% endif %}
+                    </div>
+                    
+                    {%- if show_m2_calculator -%}
+                      {%- liquid
+                        if settings.currency_code_enabled_cart_items
+                          assign total_price_formatted = total_price | money_with_currency
+                        else
+                          assign total_price_formatted = total_price | money
+                        endif
+                      -%}
+                      <div class="cart-item-card__total-price">
+                        <span class="cart-item-card__total-label">{{ 'products.product.total_price' | t | default: 'Totaal' }}</span>
+                        <span class="cart-item-card__total-value">{{ total_price_formatted }}</span>
+                      </div>
+                    {%- else -%}
+                      {%- liquid
+                        if settings.currency_code_enabled_cart_items
+                          assign line_price = item.final_line_price | money_with_currency
+                        else
+                          assign line_price = item.final_line_price | money
+                        endif
+                      -%}
+                      <div class="cart-item-card__total-price">
+                        <span class="cart-item-card__total-label">{{ 'content.product_total' | t | default: 'Totaal' }}</span>
+                        <text-component value="{{ line_price | strip_html }}" class="cart-item-card__total-value">{{ line_price }}</text-component>
+                      </div>
+                    {%- endif -%}
+                  </div>
+                </div>
+
+                <div class="cart-item-card__actions">
+                  <button
+                    class="button button--tertiary cart-items__remove"
+                    type="button"
+                    aria-label="{{ 'accessibility.remove_item' | t: title: item.title | escape }}"
+                    on:click="/onLineItemRemove/{{ item.index | plus: 1 }}"
+                    {% assign can_remove = item.instructions.can_remove | default: true, allow_false: true %}
+                    {% if can_remove == false %}
+                      hidden
+                    {% endif %}
+                  >
+                    {{- 'icon-delete.svg' | inline_asset_content -}}
+                    <span class="visually-hidden">{{ 'accessibility.remove' | t }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="cart-item-card__content">
+                {% assign can_update_quantity = item.instructions.can_update_quantity
+                  | default: true, allow_false: true
+                %}
+                {% render 'volume-pricing-info',
+                  variant: item.variant,
+                  unique_id: item.index,
+                  quantity: item.quantity
+                %}
+
+                {%- if show_m2_calculator -%}
+                  <div class="cart-item-m2-wrapper">
+                    <cart-m2-calculator
+                      data-m2-per-layer="{{ m2_per_laag }}"
+                      data-variant-price="{{ item.variant.price }}"
+                      data-line-index="{{ item.index | plus: 1 }}"
+                      class="cart-m2-calculator"
+                    >
+                      <div class="cart-m2-calculator__row">
+                        <label for="cart-m2-input-{{ item.index }}" class="cart-m2-calculator__label">
+                          {{ 'products.product.area_m2' | t | default: 'Oppervlakte (m²)' }}
+                        </label>
+                        <div class="cart-m2-calculator__input-wrapper">
+                          <input
+                            type="number"
+                            id="cart-m2-input-{{ item.index }}"
+                            ref="m2Input"
+                            class="cart-m2-calculator__input"
+                            min="0"
+                            step="0.1"
+                            value="{{ m2_total | round: 1 }}"
+                            placeholder="0"
+                            aria-label="{{ 'products.product.area_m2' | t | default: 'Oppervlakte in vierkante meters' }}"
+                          >
+                          <span class="cart-m2-calculator__unit">m²</span>
+                          <button
+                            type="button"
+                            data-m2-update-button="true"
+                            class="cart-m2-calculator__update-button"
+                            aria-label="{{ 'accessibility.update_quantity' | t | default: 'Update aantal lagen' }}"
+                            title="{{ 'accessibility.update_quantity' | t | default: 'Update aantal lagen' }}"
+                          >
+                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                              <path d="M12 5l7 7-1.4 1.4L13 8.8V20h-2V8.8L6.4 13.4 5 12l7-7z" fill="currentColor"/>
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="cart-m2-calculator__row">
+                        <span class="cart-m2-calculator__label">
+                          {{ 'products.product.number_of_layers' | t | default: 'Aantal lagen' }}
+                        </span>
+                        <span class="cart-m2-calculator__layers-value" ref="layersDisplay">{{ layers }}</span>
+                      </div>
+                    </cart-m2-calculator>
+                    <div class="quantity-selector-wrapper cart-m2-calculator-active" hidden>
+                      {% render 'quantity-selector',
+                        product: item.product,
+                        variant: item.variant,
+                        in_cart_quantity: item.quantity,
+                        line_index: item.index,
+                        class: 'cart-primary-typography',
+                        can_update_quantity: can_update_quantity
+                      %}
+                      <button
+                        class="cart-quantity-update-button"
+                        type="button"
+                        aria-label="{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}"
+                        on:click="/onQuantityUpdate/{{ item.index | plus: 1 }}"
+                        title="{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}"
+                        {% if can_update_quantity == false %}
+                          disabled
+                        {% endif %}
+                      >
+                        <span class="svg-wrapper">
+                          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M12 5l7 7-1.4 1.4L13 8.8V20h-2V8.8L6.4 13.4 5 12l7-7z" fill="currentColor"/>
+                          </svg>
+                        </span>
+                        <span class="visually-hidden">{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}</span>
+                      </button>
+                    </div>
+                  </div>
+                {%- else -%}
+                  <div class="quantity-selector-with-update">
+                    {% render 'quantity-selector',
+                      product: item.product,
+                      variant: item.variant,
+                      in_cart_quantity: item.quantity,
+                      line_index: item.index,
+                      class: 'cart-primary-typography',
+                      can_update_quantity: can_update_quantity
+                    %}
+                    <button
+                      class="cart-quantity-update-button"
+                      type="button"
+                      aria-label="{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}"
+                      on:click="/onQuantityUpdate/{{ item.index | plus: 1 }}"
+                      title="{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}"
+                      {% if can_update_quantity == false %}
+                        disabled
+                      {% endif %}
+                    >
+                      <span class="svg-wrapper">
+                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                          <path d="M12 5l7 7-1.4 1.4L13 8.8V20h-2V8.8L6.4 13.4 5 12l7-7z" fill="currentColor"/>
+                        </svg>
+                      </span>
+                      <span class="visually-hidden">{{ 'accessibility.update_quantity' | t | default: 'Update hoeveelheid' }}</span>
+                    </button>
+                  </div>
+                {%- endif -%}
+
+                <div
+                  class="cart-item__error hidden"
+                  role="alert"
+                  ref="cartItemErrorContainer-{{ item.index | plus: 1 }}"
+                >
+                  <span class="svg-wrapper">
+                    {{- 'icon-error.svg' | inline_asset_content -}}
+                  </span>
+                  <small
+                    class="cart-item__error-text cart-primary-typography"
+                    ref="cartItemError-{{ item.index | plus: 1 }}"
+                  ></small>
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </form>
+  {%- endif -%}
+</div>
+
+{% stylesheet %}
+  .cart-items {
+    container-name: cart-items;
+    container-type: inline-size;
+    width: 100%;
+  }
+
+  .cart-items-disabled {
+    pointer-events: none;
+  }
+
+  .cart-items__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-md);
+    width: 100%;
+  }
+
+  .cart-item-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xs);
+    padding: var(--padding-sm) var(--padding-md);
+    background-color: var(--color-white);
+    border: 1px solid rgb(var(--color-border-rgb) / 0.15);
+    border-radius: var(--style-border-radius-inputs);
+    box-shadow: 0 1px 3px rgb(var(--color-foreground-rgb) / 0.05);
+    transition: all var(--animation-speed) var(--animation-easing);
+    overflow: hidden;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .cart-item-card:hover {
+    border-color: rgb(var(--color-primary-rgb) / 0.2);
+    box-shadow: 0 2px 8px rgb(var(--color-foreground-rgb) / 0.08);
+  }
+
+  .cart-item-card__main {
+    display: flex;
+    gap: var(--gap-sm);
+    align-items: flex-start;
+    width: 100%;
+  }
+
+  .cart-item-card__image {
+    flex-shrink: 0;
+    width: 65px;
+    min-width: 65px;
+    height: 65px;
+    border-radius: var(--style-border-radius-inputs);
+    overflow: hidden;
+    background-color: var(--color-background);
+  }
+
+  .cart-item-card__image img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .cart-item-card__info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-2xs);
+  }
+
+  .cart-item-card__header-info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-3xs);
+  }
+
+  .cart-item-card__title {
+    margin: 0;
+    font-size: var(--cart-font-size--sm);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.2;
+  }
+
+  .cart-item-card__title .cart-items__title {
+    color: var(--color-foreground-heading);
+    text-decoration: none;
+    transition: color var(--animation-speed) var(--animation-easing);
+  }
+
+  .cart-item-card__title .cart-items__title:hover {
+    color: var(--color-primary);
+  }
+
+  .cart-item-card__vendor {
+    margin: 0;
+    font-size: var(--cart-font-size--2xs);
+    color: var(--color-foreground-secondary);
+  }
+
+  .cart-items__variants {
+    font-size: var(--cart-font-size--2xs);
+    margin: 0;
+    padding: 0;
+  }
+
+  .cart-items__variant {
+    display: inline;
+    margin: 0;
+  }
+
+  .cart-items__properties {
+    font-size: var(--cart-font-size--2xs);
+    margin: 0;
+  }
+
+  .cart-item-card__selling-plan {
+    font-size: var(--cart-font-size--2xs);
+    margin: 0;
+    color: var(--color-foreground-secondary);
+  }
+
+  .cart-items__bundle {
+    font-size: var(--cart-font-size--2xs);
+    margin: 0;
+    padding: 0;
+  }
+
+  .cart-item-card__discounts {
+    font-size: var(--cart-font-size--2xs);
+    margin: 0;
+    padding: 0;
+    color: var(--color-foreground-secondary);
+  }
+
+  .cart-item-card__price-info {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gap-md);
+    margin-block-start: var(--gap-2xs);
+    padding-block: var(--padding-2xs);
+    padding-inline: var(--padding-xs);
+    background-color: rgb(var(--color-background-rgb) / 0.3);
+    border-radius: var(--style-border-radius-inputs);
+  }
+
+  .cart-item-card__unit-price {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-3xs);
+    flex: 1;
+    min-width: 0;
+    padding: var(--padding-xs) var(--padding-sm);
+    border-radius: var(--style-border-radius-inputs);
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .cart-item-card__unit-price--sale {
+    background: linear-gradient(135deg, #34C759 0%, #30D158 100%);
+    border: 1px solid #30D158;
+    box-shadow: 0 2px 8px rgba(52, 199, 89, 0.25),
+      0 1px 3px rgba(52, 199, 89, 0.15);
+  }
+
+  .cart-item-card__unit-price-label {
+    font-size: var(--cart-font-size--2xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .cart-item-card__unit-price--sale .cart-item-card__unit-price-label {
+    color: #FFFFFF;
+    opacity: 0.95;
+    font-weight: 500;
+  }
+
+  .cart-item-card__price-value {
+    font-size: var(--cart-font-size--xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    line-height: 1.2;
+  }
+
+  .cart-item-card__unit-price--sale .cart-item-card__price-value {
+    color: #FFFFFF;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .cart-item-card__unit-price--sale .compare-at-price {
+    color: #FFFFFF;
+    opacity: 0.75;
+    text-decoration-color: rgba(255, 255, 255, 0.6);
+  }
+
+  .cart-item-card__total-price {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--gap-3xs);
+    flex-shrink: 0;
+    text-align: right;
+  }
+
+  .cart-item-card__total-label {
+    font-size: var(--cart-font-size--2xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .cart-item-card__total-value {
+    font-size: var(--cart-font-size--lg);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-foreground-heading);
+    line-height: 1;
+  }
+
+  .cart-item-card__actions {
+    flex-shrink: 0;
+    display: flex;
+    align-items: flex-start;
+  }
+
+  .cart-item-card__content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xs);
+    width: 100%;
+    padding-block-start: var(--padding-xs);
+    border-top: 1px solid rgb(var(--color-border-rgb) / 0.1);
+  }
+
+  .cart-item-card.removing {
+    overflow: hidden;
+    animation: removeCard calc(var(--animation-speed) * 2) var(--animation-easing) forwards;
+    animation-delay: var(--animation-speed);
+  }
+
+  @keyframes removeCard {
+    0% {
+      height: var(--row-height);
+    }
+
+    100% {
+      opacity: 0;
+      height: 0;
+      padding: 0;
+      margin: 0;
+      border-color: transparent;
+    }
+  }
+
+  .cart-items--dividers .cart-item-card {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .cart-items--dividers .cart-item-card:last-child {
+    border-bottom: none;
+  }
+
+  .cart-item-m2-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xs);
+    width: 100%;
+  }
+
+  .cart-m2-calculator {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xs);
+    width: 100%;
+    padding: var(--padding-sm);
+    background-color: rgb(var(--color-background-rgb) / 0.3);
+    border: 1px solid rgb(var(--color-border-rgb) / 0.1);
+    border-radius: var(--style-border-radius-inputs);
+    box-sizing: border-box;
+  }
+
+  .cart-m2-calculator__row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gap-sm);
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-wrap: nowrap;
+  }
+
+  .cart-m2-calculator__label {
+    font-size: var(--cart-font-size--xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .cart-m2-calculator__input-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 200px;
+    box-sizing: border-box;
+    border: 1px solid rgb(var(--color-border-rgb) / 0.3);
+    border-radius: 999px;
+    background-color: var(--color-white);
+    padding: 4px 4px 4px 12px;
+    transition: all var(--animation-speed) var(--animation-easing);
+  }
+
+  .cart-m2-calculator__input-wrapper:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 2px rgb(var(--color-primary-rgb) / 0.1);
+  }
+
+  .cart-m2-calculator__input {
+    flex: 1 1 auto;
+    min-width: 50px;
+    max-width: 100px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    font-size: var(--cart-font-size--xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground);
+    background-color: transparent;
+    transition: all var(--animation-speed) var(--animation-easing);
+    text-align: right;
+    box-sizing: border-box;
+  }
+
+  .cart-m2-calculator__input:focus {
+    outline: none;
+  }
+
+  .cart-m2-calculator__input.m2-input-adjusted {
+    animation: m2InputAdjusted 0.3s ease-out;
+  }
+
+  @keyframes m2InputAdjusted {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.02);
+      background-color: rgb(var(--color-primary-rgb) / 0.05);
+    }
+  }
+
+  .cart-m2-calculator__unit {
+    font-size: var(--cart-font-size--xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding-right: 4px;
+  }
+
+  .cart-m2-calculator__update-button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 999px !important;
+    background-color: var(--color-primary, #000) !important;
+    color: var(--color-white, #fff) !important;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all var(--animation-speed, 0.2s) var(--animation-easing, ease);
+    opacity: 1 !important;
+    visibility: visible !important;
+    margin-left: 4px;
+  }
+
+  .cart-m2-calculator__update-button svg {
+    width: 14px !important;
+    height: 14px !important;
+    display: block;
+  }
+
+  .cart-m2-calculator__update-button:hover:not(:disabled) {
+    background-color: var(--color-primary-hover, rgb(var(--color-primary-rgb) / 0.9));
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .cart-m2-calculator__update-button:active:not(:disabled) {
+    transform: translateY(0);
+    box-shadow: 0 1px 2px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .cart-m2-calculator__update-button:disabled,
+  .cart-m2-calculator__update-button.loading {
+    opacity: 0.6;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
+
+  .cart-m2-calculator__layers-value {
+    font-size: var(--cart-font-size--xs);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-primary);
+    text-align: right;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .quantity-selector-wrapper.cart-m2-calculator-active {
+    display: flex !important;
+    align-items: center;
+    gap: var(--gap-xs);
+  }
+
+  .quantity-selector-wrapper.cart-m2-calculator-active[hidden] {
+    display: none !important;
+  }
+
+  /* Hide minus/plus buttons for cart quantity selectors */
+  cart-quantity-selector-component .quantity-minus,
+  cart-quantity-selector-component .quantity-plus {
+    display: none !important;
+  }
+
+  /* Style cart quantity selector input as pill */
+  cart-quantity-selector-component {
+    display: flex;
+    align-items: center;
+    border: 1px solid rgb(var(--color-border-rgb) / 0.3);
+    border-radius: 999px;
+    background-color: var(--color-white);
+    padding: 4px 12px;
+    transition: all var(--animation-speed) var(--animation-easing);
+    gap: 0;
+  }
+
+  cart-quantity-selector-component:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 2px rgb(var(--color-primary-rgb) / 0.1);
+  }
+
+  cart-quantity-selector-component input[type="number"] {
+    border: none;
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    text-align: center;
+    border-radius: 0;
+    min-width: 3ch;
+    max-width: 5ch;
+    flex: 0 1 auto;
+  }
+
+  cart-quantity-selector-component input[type="number"]:focus {
+    outline: none;
+  }
+
+  .quantity-selector-with-update {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-xs);
+    width: 100%;
+  }
+
+  .cart-quantity-update-button {
+    flex-shrink: 0;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    border: none !important;
+    border-radius: 999px !important;
+    background-color: var(--color-primary, currentColor) !important;
+    color: var(--color-white, white) !important;
+    transition: all var(--animation-speed, 0.2s) var(--animation-easing, ease);
+    cursor: pointer;
+    font-family: inherit;
+    text-transform: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .cart-quantity-update-button:hover:not(:disabled) {
+    background-color: var(--color-primary-hover, rgb(var(--color-primary-rgb) / 0.9)) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .cart-quantity-update-button:active:not(:disabled) {
+    transform: translateY(0);
+    box-shadow: 0 1px 2px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .cart-quantity-update-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
+  .cart-quantity-update-button .svg-wrapper {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cart-quantity-update-button .svg-wrapper svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Responsive styling */
+  @container cart-items (min-width: 720px) {
+    .cart-item-card {
+      padding: var(--padding-md) var(--padding-lg);
+    }
+
+    .cart-item-card__image {
+      width: 80px;
+      min-width: 80px;
+      height: 80px;
+    }
+
+    .cart-item-card__title {
+      font-size: var(--cart-font-size--md);
+    }
+
+    .cart-item-card__price-info {
+      padding: var(--padding-xs) var(--padding-sm);
+    }
+
+    .cart-item-card__total-value {
+      font-size: var(--cart-font-size--xl);
+    }
+
+    .cart-m2-calculator__input-wrapper {
+      max-width: 180px;
+    }
+  }
+
+  @media screen and (max-width: 749px) {
+    .cart-item-card__main {
+      flex-wrap: wrap;
+    }
+
+    .cart-item-card__actions {
+      width: 100%;
+      justify-content: flex-end;
+      margin-block-start: var(--gap-xs);
+    }
+
+    .cart-m2-calculator__row {
+      flex-wrap: wrap;
+      gap: var(--gap-xs);
+    }
+
+    .cart-m2-calculator__input-wrapper {
+      width: 100%;
+      max-width: 100%;
+    }
+  }
+
+  /* Drawer-specifieke compactere styling */
+  .cart-drawer__items .cart-item-card {
+    padding: var(--padding-sm) var(--padding-md);
+    gap: var(--gap-xs);
+  }
+
+  .cart-drawer__items .cart-item-card__image {
+    width: 60px;
+    min-width: 60px;
+    height: 60px;
+  }
+
+  .cart-drawer__items .cart-item-card__title {
+    font-size: var(--cart-font-size--xs);
+  }
+
+  .cart-drawer__items .cart-item-card__price-value {
+    font-size: var(--cart-font-size--xs);
+  }
+
+  .cart-drawer__items .cart-item-card__total-value {
+    font-size: var(--cart-font-size--sm);
+  }
+
+  .cart-drawer__items .cart-m2-calculator {
+    padding: var(--padding-xs) var(--padding-sm);
+  }
+
+  .cart-drawer__items .cart-m2-calculator__row {
+    gap: var(--gap-xs);
+    flex-wrap: nowrap;
+  }
+
+  .cart-drawer__items .cart-m2-calculator__input-wrapper {
+    max-width: 160px;
+    flex: 0 1 auto;
+  }
+
+  .cart-drawer__items .cart-m2-calculator__update-button {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+  }
+
+  .cart-drawer__items .cart-m2-calculator__update-button svg {
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  .cart-items__details {
+    color: rgb(var(--color-foreground-rgb) / var(--opacity-70));
+  }
+
+  .cart-items__details > * + *,
+  .cart-items__bundle li {
+    margin-block-start: var(--margin-2xs);
+  }
+
+  .cart-items__details * {
+    font-size: var(--cart-font-size--sm);
+  }
+
+  .cart-items__details a {
+    text-decoration: none;
+  }
+
+  .cart-items__title {
+    font-size: var(--cart-font-size--md);
+    color: var(--color-foreground);
+    text-transform: var(--product-title-case);
+  }
+
+  .cart-items__variant {
+    display: inline-block;
+  }
+
+  .cart-items__quantity {
+    grid-area: quantity;
+    margin-block-start: var(--margin-xs);
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--gap-xs);
+    width: fit-content;
+  }
+
+  .cart-items__quantity-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--gap-xs);
+    width: fit-content;
+  }
+
+  .cart-items__quantity-controls > .volume-pricing-info {
+    margin-inline-start: calc(-1 * var(--minimum-touch-target) - var(--gap-xs));
+  }
+
+  .cart-items__quantity .quantity-selector {
+    display: inline-flex;
+    font-size: var(--cart-font-size--sm);
+    height: auto;
+  }
+
+  .cart-items__remove {
+    background-color: transparent;
+    color: var(--color-foreground);
+    width: var(--minimum-touch-target);
+    height: var(--minimum-touch-target);
+    justify-content: center;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .cart-items__media {
+    padding: 0;
+  }
+
+  .cart-items__price {
+    min-height: unset;
+    text-align: end;
+    display: block;
+    font-size: var(--cart-font-size--md);
+  }
+
+  .cart-items__price-unit {
+    font-size: var(--cart-font-size--xs);
+  }
+
+  .cart-items__media-container {
+    display: flex;
+    aspect-ratio: var(--ratio);
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .cart-items__media-image {
+    aspect-ratio: inherit;
+    object-fit: cover;
+    object-position: center center;
+    width: 100%;
+    height: auto;
+  }
+
+  .cart-items__empty-button {
+    margin-top: var(--margin-md);
+    padding-inline: var(--padding-4xl);
+    padding-block: var(--padding-lg);
+  }
+
+  /* Error message */
+  .cart-items__error {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    margin-block-start: var(--margin-xs);
+    opacity: 1;
+    overflow: hidden;
+    transform: translateY(0);
+    transition: opacity var(--drawer-animation-speed) var(--animation-easing),
+      transform var(--drawer-animation-speed) var(--animation-easing);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-0.5rem);
+    }
+  }
+
+  .cart-items__error.hidden {
+    display: none;
+  }
+
+  .cart-item__error {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    font-size: var(--cart-font-size--sm);
+    padding-block: var(--padding-2xs);
+  }
+
+  .cart-item__error .svg-wrapper {
+    flex-shrink: 0;
+    width: var(--icon-size-xs);
+    height: var(--icon-size-xs);
+    margin-inline: var(--margin-3xs) var(--margin-xs);
+    margin-block-start: var(--margin-3xs);
+  }
+
+  @container cart-items (min-width: 720px) {
+    .cart-items__table-row {
+      --cart-item-price-width: 6rem;
+
+      grid-template-columns: 7.5rem 1fr 1fr minmax(var(--cart-item-price-width), auto);
+      grid-template-rows: min-content 1fr;
+      grid-template-areas:
+        'media details quantity price'
+        'media details error error';
+    }
+
+    .cart-items__quantity,
+    .cart-items__price {
+      grid-area: initial;
+    }
+
+    .cart-items__quantity {
+      margin-top: 0;
+    }
+
+    .cart-items__price {
+      min-height: var(--minimum-touch-target);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: center;
+    }
+  }
+
+  .cart__original-total-container,
+  .cart__total-container {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cart__total-container {
+    row-gap: var(--gap-2xs);
+
+    &.cart__total-container--has-installments {
+      row-gap: var(--gap-xs);
+    }
+  }
+
+  .cart__original-total-container:empty {
+    display: none;
+  }
+
+  .cart__summary-totals {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xl);
+    width: 100%;
+    border-block-start: none;
+
+    &:has(> :first-child:not(.cart__original-total-container, .cart__total-container)) {
+      padding-block-start: 0;
+      border-block-start: none;
+    }
+
+    @media screen and (min-width: 750px) {
+      padding-block-start: 0;
+    }
+  }
+
+  .cart__original-total-container,
+  .cart__original-total-container * {
+    font-size: var(--cart-font-size--sm);
+  }
+
+  .cart__total {
+    font-weight: var(--font-weight-bold);
+  }
+
+  .cart__total-label {
+    font-size: var(--cart-font-size--sm);
+  }
+
+  .cart__total-value {
+    font-size: var(--cart-font-size--xl);
+
+    @media screen and (max-width: 749px) {
+      font-size: var(--cart-font-size--lg);
+    }
+  }
+
+  .cart-primary-typography {
+    font-family: var(--cart-primary-font-family);
+    font-style: var(--cart-primary-font-style);
+    font-weight: var(--cart-primary-font-weight);
+  }
+
+  .cart-secondary-typography {
+    font-family: var(--cart-secondary-font-family);
+    font-style: var(--cart-secondary-font-style);
+    font-weight: var(--cart-secondary-font-weight);
+  }
+
+  .cart__ctas {
+    width: 100%;
+    display: grid;
+    gap: var(--checkout-button-gap);
+    grid-auto-flow: row;
+    grid-template-columns: 1fr;
+  }
+
+  .cart__additional-checkout-buttons {
+    width: 100%;
+  }
+
+  .cart__ctas .cart__checkout-button {
+    width: 100%;
+    height: clamp(25px, var(--height-buy-buttons), 55px);
+    padding-inline: var(--padding-4xl);
+  }
+
+  shopify-accelerated-checkout-cart {
+    --shopify-accelerated-checkout-inline-alignment: center;
+    --shopify-accelerated-checkout-button-border-radius: var(--style-border-radius-buttons-primary);
+    --shopify-accelerated-checkout-row-gap: var(--checkout-button-gap, 10px);
+  }
+
+  .cart-note {
+    width: 100%;
+  }
+
+  @starting-style {
+    .cart-note[open-by-default-on-desktop][open-by-default-on-mobile] .details-content {
+      block-size: auto;
+      opacity: 1;
+      overflow-y: visible;
+    }
+  }
+
+  .cart-note__inner {
+    padding-block: var(--padding-2xs) var(--padding-sm);
+  }
+
+  .cart-note__summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .cart-note__summary:hover {
+    color: rgb(var(--color-foreground-rgb) / var(--opacity-subdued-text));
+  }
+
+  .cart-note__label {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--gap-2xs);
+    font-size: var(--cart-font-size--2xs);
+    font-weight: 500;
+  }
+
+  .cart-note__instructions {
+    color: var(--color-input-text);
+    background-color: var(--color-input-background);
+    border-width: var(--style-border-width-inputs);
+    border-color: var(--color-input-border);
+    transition: box-shadow var(--animation-speed) ease;
+    box-shadow: var(--input-box-shadow);
+    min-height: 5.5rem;
+    min-width: 100%;
+    max-width: 100%;
+    font-size: var(--cart-font-size--sm);
+    padding: max(4px, calc(var(--style-border-radius-inputs) * (1 - cos(45deg))));
+  }
+
+  .cart-note .svg-wrapper {
+    height: var(--icon-size-sm);
+    width: var(--icon-size-sm);
+    margin: 0;
+  }
+
+  .cart-note .icon-plus {
+    height: var(--icon-size-xs);
+    width: var(--icon-size-xs);
+  }
+
+  /* Remove animation */
+  .remove-icon-bottom,
+  .remove-icon-top {
+    transition: transform var(--animation-speed) var(--animation-easing);
+  }
+
+  .cart-items__remove:hover .remove-icon-top {
+    transform: translate(calc(-1 * var(--icon-stroke-width)), var(--icon-stroke-width)) rotate(-15deg);
+  }
+
+  .cart-items__remove:is(:hover, :active) .remove-icon-bottom {
+    transform: translateY(var(--icon-stroke-width));
+  }
+
+  .cart-items__table-row.removing .remove-icon-bottom {
+    transform: translateY(0);
+  }
+
+  .cart-items__table-row.removing .remove-icon-top {
+    animation: removeButtonClickedIconTop var(--animation-speed) var(--animation-easing) forwards;
+  }
+
+  @keyframes removeButtonClickedIconTop {
+    50% {
+      transform: translate(0, calc(-1 * var(--icon-stroke-width)));
+    }
+
+    100% {
+      transform: translate(0, 0);
+    }
+  }
+
+  .cart-items__properties {
+    display: block;
+    margin-block-start: var(--margin-2xs);
+  }
+
+  .cart-items__properties dt,
+  .cart-items__properties dd {
+    display: inline;
+  }
+{% endstylesheet %}

@@ -1,0 +1,1019 @@
+
+<script
+  src="{{ 'mbp-design-agent.js' | asset_url }}"
+  type="module"
+  fetchpriority="low"
+></script>
+<script
+  src="{{ 'dialog.js' | asset_url }}"
+  type="module"
+  fetchpriority="low"
+></script>
+
+{%- liquid
+  assign product = closest.product
+  if request.visual_preview_mode and product == blank
+    assign product = collections.all.products.first
+  endif
+  
+  assign product_image_url = product.featured_image | image_url: width: 1024, format: 'jpg'
+  if product.featured_image == blank
+    assign product_image_url = ''
+  endif
+-%}
+
+<div class="section-background color-{{ section.settings.color_scheme }}"></div>
+
+{%- if section.settings.use_iframe and section.settings.iframe_url != blank -%}
+  {%- comment -%} Iframe mode {%- endcomment -%}
+  <div class="section spacing-style color-{{ section.settings.color_scheme }}" style="{% render 'spacing-style', settings: section.settings %}">
+    <div class="mbp-design-agent__container">
+      <div class="mbp-design-agent__header">
+        {% if section.settings.heading != blank %}
+          <h2 class="mbp-design-agent__heading">
+            {{ section.settings.heading }}
+          </h2>
+        {% endif %}
+        {% if section.settings.description != blank %}
+          <p class="mbp-design-agent__description">
+            {{ section.settings.description }}
+          </p>
+        {% endif %}
+      </div>
+      <iframe
+        class="mbp-design-agent__iframe"
+        src="{{ section.settings.iframe_url }}?product_id={{ product.id }}&product_image_url={{ product_image_url | url_encode }}&api_endpoint={{ section.settings.api_endpoint | default: 'https://pmpyaidpldhsrqoxwknp.supabase.co/functions/v1/design-agent-generate' | url_encode }}"
+        frameborder="0"
+        allow="camera; microphone"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+        title="MBP Design Agent"
+      ></iframe>
+    </div>
+  </div>
+{%- else -%}
+  {%- comment -%} Embedded component mode {%- endcomment -%}
+  <mbp-design-agent-component
+    class="section spacing-style color-{{ section.settings.color_scheme }}"
+    style="{% render 'spacing-style', settings: section.settings %}"
+    data-product-id="{{ product.id }}"
+    data-product-image-url="{{ product_image_url }}"
+    data-section-id="{{ section.id }}"
+    data-api-endpoint="{{ section.settings.api_endpoint | default: 'https://pmpyaidpldhsrqoxwknp.supabase.co/functions/v1/design-agent-generate' }}"
+  >
+  <div class="mbp-design-agent__container">
+    <div class="mbp-design-agent__header">
+      {% if section.settings.heading != blank %}
+        <h2 class="mbp-design-agent__heading">
+          {{ section.settings.heading }}
+        </h2>
+      {% endif %}
+      {% if section.settings.description != blank %}
+        <p class="mbp-design-agent__description">
+          {{ section.settings.description }}
+        </p>
+      {% endif %}
+    </div>
+
+    <div class="mbp-design-agent__content">
+      {%- comment -%} Email Modal (popup tijdens loading) {%- endcomment -%}
+      <dialog-component class="mbp-design-agent__email-modal" ref="emailModal">
+        <dialog
+          ref="emailDialog"
+          class="mbp-design-agent__email-dialog dialog-modal color-{{ settings.popover_color_scheme }}"
+          scroll-lock
+          aria-labelledby="mbp-email-modal-heading"
+        >
+          <h2
+            id="mbp-email-modal-heading"
+            class="visually-hidden"
+          >
+            {{ section.settings.email_modal_title | default: 'Ontvang je visualisatie' }}
+          </h2>
+          <div class="mbp-design-agent__email-modal-content">
+            <h3 class="mbp-design-agent__email-modal-title">
+              {{ section.settings.email_modal_title | default: 'Ontvang je visualisatie' }}
+            </h3>
+            <p class="mbp-design-agent__email-modal-description">
+              {{ section.settings.email_modal_description | default: 'Vul je e-mailadres in om je AI visualisatie te ontvangen' }}
+            </p>
+            {%- form 'customer', class: 'mbp-design-agent__email-form', id: 'mbp-email-form' -%}
+              <input type="hidden" name="contact[tags]" value="mbp-design-agent">
+              <input
+                type="email"
+                ref="emailModalInput"
+                name="contact[email]"
+                class="mbp-design-agent__email-modal-input"
+                placeholder="{{ section.settings.email_placeholder | default: 'jouw@email.nl' }}"
+                required
+                autocomplete="email"
+                on:keydown="/handleEmailModalKeydown"
+                aria-label="{{ 'blocks.email_signup.label' | t | default: 'E-mailadres' }}"
+              >
+              <button
+                type="submit"
+                ref="emailModalSubmit"
+                class="mbp-design-agent__email-modal-button button"
+              >
+                {{ section.settings.email_modal_button_text | default: 'Verstuur' }}
+              </button>
+            {%- endform -%}
+          </div>
+          <button
+            ref="emailModalCloseButton"
+            on:click="/closeEmailModal"
+            class="button button-unstyled close-button mbp-design-agent__email-modal-close"
+            aria-label="{{ 'accessibility.close_dialog' | t }}"
+          >
+            <span class="svg-wrapper">
+              {{ 'icon-close.svg' | inline_asset_content }}
+            </span>
+          </button>
+        </dialog>
+      </dialog-component>
+
+      {%- comment -%} Single container voor upload, preview en result {%- endcomment -%}
+      <div class="mbp-design-agent__main-container" ref="mainContainer">
+        <input
+          type="file"
+          id="mbp-upload-{{ section.id }}"
+          ref="fileInput"
+          accept="image/jpeg,image/jpg,image/png"
+          class="mbp-design-agent__file-input"
+          on:change="/handleFileSelect"
+        >
+        
+        {%- comment -%} Upload state - toon alleen als er geen foto is {%- endcomment -%}
+        <label 
+          for="mbp-upload-{{ section.id }}" 
+          class="mbp-design-agent__upload-container"
+          ref="uploadContainer"
+        >
+          <div class="mbp-design-agent__upload-content">
+            <span class="mbp-design-agent__upload-icon" aria-hidden="true">
+              <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 15V3M12 3L8 7M12 3L16 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M2 17L2 19C2 20.1046 2.89543 21 4 21L20 21C21.1046 21 22 20.1046 22 19L22 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="mbp-design-agent__upload-text">
+              {{ section.settings.upload_text | default: 'Upload een foto van jouw tuin, terras of oprit' }}
+            </span>
+            <span class="mbp-design-agent__upload-hint">
+              {{ section.settings.upload_hint | default: 'JPG of PNG, max. 10MB' }}
+            </span>
+          </div>
+        </label>
+
+        {%- comment -%} Image container - toon foto, result of loading {%- endcomment -%}
+        <div class="mbp-design-agent__image-container" ref="imageContainer" style="display: none;">
+          <img
+            ref="displayImage"
+            class="mbp-design-agent__display-image"
+            alt="Geüploade foto of AI visualisatie"
+            loading="lazy"
+          >
+          
+          {%- comment -%} Loading overlay {%- endcomment -%}
+          <div class="mbp-design-agent__loading-overlay" ref="loadingOverlay" hidden>
+            <div class="mbp-design-agent__loading-overlay-spinner">
+              <div class="mbp-design-agent__spinner-large"></div>
+            </div>
+            <p class="mbp-design-agent__loading-overlay-text">
+              {{ section.settings.loading_text | default: 'AI genereert jouw visualisatie...' }}
+            </p>
+          </div>
+
+          {%- comment -%} Remove/Change button {%- endcomment -%}
+          <button
+            type="button"
+            ref="removeImageButton"
+            class="mbp-design-agent__remove-image"
+            on:click="/handleRemoveImage"
+            aria-label="Verwijder foto"
+          >
+            <span class="svg-wrapper">
+              {{ 'icon-close.svg' | inline_asset_content }}
+            </span>
+          </button>
+        </div>
+
+        {%- comment -%} Quality check bar {%- endcomment -%}
+        <div class="mbp-design-agent__quality-check" ref="qualityCheck" hidden>
+          <div class="mbp-design-agent__quality-check-content">
+            <div class="mbp-design-agent__quality-check-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M9 12L11 14L15 10M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <div class="mbp-design-agent__quality-check-text">
+              <span class="mbp-design-agent__quality-check-status" ref="qualityStatus">Foto kwaliteit wordt gecontroleerd...</span>
+            </div>
+          </div>
+        </div>
+
+        {%- comment -%} Action buttons {%- endcomment -%}
+        <div class="mbp-design-agent__actions" ref="actionsContainer" hidden>
+          <button
+            type="button"
+            ref="generateButton"
+            class="mbp-design-agent__generate-button button"
+            on:click="/handleGenerate"
+          >
+            {{ section.settings.generate_button_text | default: 'Genereer visualisatie' }}
+          </button>
+        </div>
+
+        {%- comment -%} Result actions (Deel en Probeer opnieuw) {%- endcomment -%}
+        <div class="mbp-design-agent__result-actions" ref="resultActions" hidden>
+          <button
+            type="button"
+            ref="shareButton"
+            class="mbp-design-agent__share-button button"
+            on:click="/handleShare"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-right: 8px;">
+              <path d="M18 8C19.6569 8 21 6.65685 21 5C21 3.34315 19.6569 2 18 2C16.3431 2 15 3.34315 15 5C15 5.35064 15.0602 5.68722 15.1707 6M18 16C19.6569 16 21 17.3431 21 19C21 20.6569 19.6569 22 18 22C16.3431 22 15 20.6569 15 19C15 18.6494 15.0602 18.3128 15.1707 18M8.82929 10C8.93975 10.3128 9 10.6494 9 11C9 12.6569 7.65685 14 6 14C4.34315 14 3 12.6569 3 11C3 9.34315 4.34315 8 6 8C7.65685 8 9 9.34315 9 11C9 10.6494 8.93975 10.3128 8.82929 10ZM15.1707 6C14.7475 5.39116 14.1642 5 13.5 5C12.3954 5 11.5 5.89543 11.5 7C11.5 7.10457 11.5126 7.20589 11.5362 7.30219M8.82929 10C9.25254 10.6088 9.83579 11 10.5 11C11.6046 11 12.5 10.1046 12.5 9C12.5 8.89543 12.4874 8.79411 12.4638 8.69781" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Deel
+          </button>
+          <button
+            type="button"
+            ref="tryAgainButton"
+            class="mbp-design-agent__try-again-button button button-secondary"
+            on:click="/handleTryAgain"
+          >
+            {{ section.settings.try_again_text | default: 'Probeer opnieuw' }}
+          </button>
+        </div>
+      </div>
+
+      {%- comment -%} Error state {%- endcomment -%}
+      <div class="mbp-design-agent__error" ref="errorSection" hidden>
+        <p class="mbp-design-agent__error-text" ref="errorText"></p>
+        <button
+          type="button"
+          ref="errorRetryButton"
+          class="mbp-design-agent__error-button button"
+          on:click="/handleErrorRetry"
+        >
+          {{ section.settings.error_retry_text | default: 'Probeer opnieuw' }}
+        </button>
+      </div>
+
+      {%- comment -%} Error state {%- endcomment -%}
+      <div class="mbp-design-agent__error" ref="errorSection" hidden>
+        <p class="mbp-design-agent__error-text" ref="errorText"></p>
+        <button
+          type="button"
+          ref="errorRetryButton"
+          class="mbp-design-agent__error-button button"
+          on:click="/handleErrorRetry"
+        >
+          {{ section.settings.error_retry_text | default: 'Probeer opnieuw' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</mbp-design-agent-component>
+{%- endif -%}
+
+{% stylesheet %}
+  .mbp-design-agent__container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 var(--padding-lg);
+  }
+
+  .mbp-design-agent__header {
+    text-align: center;
+    margin-block-end: 4rem;
+  }
+
+  .mbp-design-agent__heading {
+    font-size: clamp(2rem, 5vw, 3.5rem);
+    font-weight: 600;
+    margin-block-end: var(--gap-lg);
+    color: var(--color-foreground-heading);
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+
+  .mbp-design-agent__description {
+    font-size: var(--font-size--lg);
+    color: var(--color-foreground-secondary);
+    max-width: 700px;
+    margin: 0 auto;
+    line-height: 1.6;
+    opacity: 0.8;
+  }
+
+  .mbp-design-agent__content {
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  /* Main Container - Single container voor alles */
+  .mbp-design-agent__main-container {
+    position: relative;
+    width: 100%;
+    border-radius: 24px;
+    overflow: hidden;
+    background: var(--color-background);
+    border: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    box-shadow: 0 4px 24px rgb(var(--color-shadow-rgb) / 0.08);
+    transition: all 0.3s ease;
+  }
+
+  .mbp-design-agent__main-container:hover {
+    box-shadow: 0 8px 32px rgb(var(--color-shadow-rgb) / 0.12);
+  }
+
+  .mbp-design-agent__file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+  }
+
+  /* Upload Container - Toon alleen als er geen foto is */
+  .mbp-design-agent__upload-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--gap-lg);
+    padding: 5rem var(--padding-2xl);
+    min-height: 400px;
+    cursor: pointer;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .mbp-design-agent__upload-container::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: radial-gradient(circle at 50% 50%, rgb(var(--color-primary-rgb) / 0.05) 0%, transparent 70%);
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  .mbp-design-agent__upload-container:hover::before {
+    opacity: 1;
+  }
+
+  .mbp-design-agent__upload-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--gap-lg);
+    position: relative;
+    z-index: 1;
+  }
+
+  .mbp-design-agent__upload-icon {
+    width: 80px;
+    height: 80px;
+    opacity: 0.6;
+    color: var(--color-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s ease;
+  }
+
+  .mbp-design-agent__upload-container:hover .mbp-design-agent__upload-icon {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  
+  .mbp-design-agent__upload-icon svg {
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(0 2px 8px rgb(var(--color-primary-rgb) / 0.2));
+  }
+
+  .mbp-design-agent__upload-text {
+    font-size: var(--font-size--xl);
+    font-weight: 500;
+    color: var(--color-foreground-heading);
+    text-align: center;
+  }
+
+  .mbp-design-agent__upload-hint {
+    font-size: var(--font-size--sm);
+    color: var(--color-foreground-secondary);
+    opacity: 0.7;
+  }
+
+  /* Image Container - Toon foto of result */
+  .mbp-design-agent__image-container {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    background: #000;
+  }
+
+  .mbp-design-agent__display-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    animation: mbp-fadeIn 0.4s ease-out;
+  }
+
+  @keyframes mbp-fadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes mbp-fadeInUp {
+    from {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Loading overlay - Glass morphism effect */
+  .mbp-design-agent__loading-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--gap-xl);
+    z-index: 10;
+    animation: mbp-fadeIn 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .mbp-design-agent__loading-overlay-spinner {
+    position: relative;
+    width: 64px;
+    height: 64px;
+  }
+
+  .mbp-design-agent__spinner-large {
+    width: 100%;
+    height: 100%;
+    border: 3px solid rgba(255, 255, 255, 0.15);
+    border-top-color: white;
+    border-radius: 50%;
+    animation: mbp-spin 0.8s cubic-bezier(0.5, 0, 0.5, 1) infinite;
+    box-shadow: 0 0 24px rgba(255, 255, 255, 0.2);
+  }
+
+  @keyframes mbp-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .mbp-design-agent__loading-overlay-text {
+    color: white;
+    font-size: var(--font-size--lg);
+    font-weight: 500;
+    text-align: center;
+    margin: 0;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+    letter-spacing: 0.01em;
+  }
+
+  .mbp-design-agent__remove-image {
+    position: absolute;
+    top: var(--padding-md);
+    right: var(--padding-md);
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: white;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 5;
+  }
+
+  .mbp-design-agent__remove-image:hover {
+    background: rgba(0, 0, 0, 0.9);
+    transform: scale(1.1) rotate(90deg);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  }
+
+  /* Quality Check Bar */
+  .mbp-design-agent__quality-check {
+    padding: var(--padding-lg) var(--padding-xl);
+    background: linear-gradient(135deg, rgb(var(--color-primary-rgb) / 0.05) 0%, rgb(var(--color-primary-rgb) / 0.02) 100%);
+    border-top: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    border-bottom: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    animation: mbp-fadeInUp 0.4s ease-out;
+  }
+
+  .mbp-design-agent__quality-check-content {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-md);
+  }
+
+  .mbp-design-agent__quality-check-icon {
+    width: 24px;
+    height: 24px;
+    color: var(--color-primary);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mbp-design-agent__quality-check-icon svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .mbp-design-agent__quality-check-text {
+    flex: 1;
+  }
+
+  .mbp-design-agent__quality-check-status {
+    font-size: var(--font-size--md);
+    color: var(--color-foreground-heading);
+    font-weight: 500;
+  }
+
+  .mbp-design-agent__quality-check--good .mbp-design-agent__quality-check-icon {
+    color: #3ED660;
+  }
+
+  .mbp-design-agent__quality-check--warning .mbp-design-agent__quality-check-icon {
+    color: #EE9441;
+  }
+
+  .mbp-design-agent__quality-check--error .mbp-design-agent__quality-check-icon {
+    color: rgb(220, 53, 69);
+  }
+
+  /* Actions Container */
+  .mbp-design-agent__actions {
+    padding: var(--padding-xl);
+    border-top: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    animation: mbp-fadeInUp 0.4s ease-out;
+  }
+
+  .mbp-design-agent__generate-button {
+    width: 100%;
+    padding-block: 1.125rem;
+    font-size: var(--font-size--lg);
+    font-weight: 500;
+    border-radius: 12px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 16px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .mbp-design-agent__generate-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgb(var(--color-primary-rgb) / 0.3);
+  }
+
+  .mbp-design-agent__generate-button:active {
+    transform: translateY(0);
+  }
+
+  /* Result Actions */
+  .mbp-design-agent__result-actions {
+    display: flex;
+    gap: var(--gap-md);
+    padding: var(--padding-xl);
+    border-top: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    animation: mbp-fadeInUp 0.4s ease-out;
+  }
+
+  .mbp-design-agent__share-button,
+  .mbp-design-agent__try-again-button {
+    flex: 1;
+    min-width: 160px;
+    padding-block: 1rem;
+    font-size: var(--font-size--md);
+    font-weight: 500;
+    border-radius: 12px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mbp-design-agent__share-button:hover,
+  .mbp-design-agent__try-again-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgb(var(--color-shadow-rgb) / 0.15);
+  }
+
+  /* Error Section */
+  .mbp-design-agent__error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--gap-lg);
+    padding: var(--padding-2xl);
+    background: linear-gradient(135deg, rgb(220, 53, 69 / 0.08) 0%, rgb(220, 53, 69 / 0.04) 100%);
+    border: 1.5px solid rgb(220, 53, 69 / 0.2);
+    border-radius: 20px;
+    text-align: center;
+    animation: mbp-fadeIn 0.4s ease-out;
+  }
+
+  .mbp-design-agent__error-text {
+    font-size: var(--font-size--md);
+    color: rgb(220, 53, 69);
+    font-weight: 500;
+  }
+
+  .mbp-design-agent__error-button {
+    padding-block: 1rem;
+    padding-inline: var(--padding-xl);
+    border-radius: 12px;
+    font-weight: 500;
+    transition: all 0.3s ease;
+  }
+
+  .mbp-design-agent__error-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgb(220, 53, 69 / 0.2);
+  }
+
+  /* Email Modal - Apple-like design */
+  .mbp-design-agent__email-modal {
+    display: block;
+  }
+
+  .mbp-design-agent__email-dialog {
+    max-width: 480px;
+    width: 90vw;
+    padding: 0;
+    border-radius: 24px;
+    border: 1px solid rgb(var(--color-border-rgb) / 0.2);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.05);
+    backdrop-filter: blur(20px);
+    overflow: hidden;
+  }
+
+  .mbp-design-agent__email-modal-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-xl);
+    padding: var(--padding-3xl);
+  }
+
+  .mbp-design-agent__email-modal-title {
+    font-size: var(--font-size--2xl);
+    font-weight: 600;
+    margin: 0;
+    text-align: center;
+    color: var(--color-foreground-heading);
+    letter-spacing: -0.01em;
+  }
+
+  .mbp-design-agent__email-modal-description {
+    font-size: var(--font-size--md);
+    color: var(--color-foreground-secondary);
+    text-align: center;
+    margin: 0;
+    line-height: 1.6;
+    opacity: 0.8;
+  }
+
+  .mbp-design-agent__email-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-lg);
+  }
+
+  .mbp-design-agent__email-modal-input {
+    width: 100%;
+    padding: 1rem var(--padding-lg);
+    border: 1.5px solid rgb(var(--color-border-rgb) / 0.3);
+    border-radius: 12px;
+    font-size: var(--font-size--md);
+    font-family: var(--font-body--family);
+    background: var(--color-input-background);
+    color: var(--color-input-text);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .mbp-design-agent__email-modal-input:focus {
+    outline: none;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 4px rgb(var(--color-primary-rgb) / 0.1);
+    background: var(--color-input-hover-background);
+  }
+
+  .mbp-design-agent__email-modal-input--error {
+    border-color: rgb(220, 53, 69) !important;
+    box-shadow: 0 0 0 4px rgb(220, 53, 69 / 0.1) !important;
+    animation: mbp-shake 0.4s ease;
+  }
+
+  @keyframes mbp-shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-8px); }
+    75% { transform: translateX(8px); }
+  }
+
+  .mbp-design-agent__email-modal-button {
+    width: 100%;
+    padding-block: 1.125rem;
+    font-size: var(--font-size--md);
+    font-weight: 500;
+    border-radius: 12px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 16px rgb(var(--color-primary-rgb) / 0.2);
+  }
+
+  .mbp-design-agent__email-modal-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgb(var(--color-primary-rgb) / 0.3);
+  }
+
+  .mbp-design-agent__email-modal-close {
+    position: absolute;
+    top: var(--padding-md);
+    right: var(--padding-md);
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.05);
+    border: none;
+    color: var(--color-foreground);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 10;
+  }
+
+  .mbp-design-agent__email-modal-close:hover {
+    background: rgba(0, 0, 0, 0.1);
+    transform: scale(1.1) rotate(90deg);
+  }
+
+  /* Iframe Styles */
+  .mbp-design-agent__iframe {
+    width: 100%;
+    min-height: 600px;
+    border: none;
+    border-radius: 24px;
+    display: block;
+    box-shadow: 0 4px 24px rgb(var(--color-shadow-rgb) / 0.08);
+    background: var(--color-background);
+  }
+
+  /* Responsive */
+  @media screen and (max-width: 749px) {
+    .mbp-design-agent__container {
+      padding: 0 var(--padding-md);
+    }
+
+    .mbp-design-agent__header {
+      margin-block-end: 3rem;
+    }
+
+    .mbp-design-agent__heading {
+      font-size: clamp(1.75rem, 6vw, 2.5rem);
+    }
+
+    .mbp-design-agent__upload-container {
+      padding: 3rem var(--padding-lg);
+      min-height: 300px;
+    }
+
+    .mbp-design-agent__upload-icon {
+      width: 64px;
+      height: 64px;
+    }
+
+    .mbp-design-agent__upload-text {
+      font-size: var(--font-size--lg);
+    }
+
+    .mbp-design-agent__result-actions {
+      flex-direction: column;
+    }
+
+    .mbp-design-agent__share-button,
+    .mbp-design-agent__try-again-button {
+      width: 100%;
+    }
+
+    .mbp-design-agent__email-modal-content {
+      padding: var(--padding-2xl);
+    }
+  }
+{% endstylesheet %}
+
+{% schema %}
+{
+  "name": "MBP Design Agent",
+  "tag": "section",
+  "class": "mbp-design-agent-section",
+  "disabled_on": {
+    "groups": ["header", "footer"]
+  },
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Visualiseer dit product in jouw tuin met MBP's Design Agent"
+    },
+    {
+      "type": "textarea",
+      "id": "description",
+      "label": "Beschrijving",
+      "default": "Upload een foto van jouw tuin, terras of oprit en zie direct hoe deze bestrating eruitziet in jouw ruimte. Onze AI genereert een realistische visualisatie speciaal voor jou."
+    },
+    {
+      "type": "text",
+      "id": "email_label",
+      "label": "E-mail label",
+      "default": "E-mailadres"
+    },
+    {
+      "type": "text",
+      "id": "email_placeholder",
+      "label": "E-mail placeholder",
+      "default": "jouw@email.nl"
+    },
+    {
+      "type": "text",
+      "id": "email_button_text",
+      "label": "E-mail button tekst",
+      "default": "Doorgaan"
+    },
+    {
+      "type": "text",
+      "id": "email_modal_title",
+      "label": "Email modal titel",
+      "default": "Ontvang je visualisatie"
+    },
+    {
+      "type": "textarea",
+      "id": "email_modal_description",
+      "label": "Email modal beschrijving",
+      "default": "Vul je e-mailadres in om je AI visualisatie te ontvangen"
+    },
+    {
+      "type": "text",
+      "id": "email_modal_button_text",
+      "label": "Email modal button tekst",
+      "default": "Verstuur"
+    },
+    {
+      "type": "text",
+      "id": "upload_text",
+      "label": "Upload tekst",
+      "default": "Upload een foto van jouw tuin, terras of oprit"
+    },
+    {
+      "type": "text",
+      "id": "upload_hint",
+      "label": "Upload hint",
+      "default": "JPG of PNG, max. 10MB"
+    },
+    {
+      "type": "text",
+      "id": "generate_button_text",
+      "label": "Genereer button tekst",
+      "default": "Genereer visualisatie"
+    },
+    {
+      "type": "text",
+      "id": "loading_text",
+      "label": "Loading tekst",
+      "default": "AI genereert jouw visualisatie..."
+    },
+    {
+      "type": "text",
+      "id": "download_button_text",
+      "label": "Download button tekst",
+      "default": "Download foto"
+    },
+    {
+      "type": "text",
+      "id": "try_again_text",
+      "label": "Probeer opnieuw tekst",
+      "default": "Probeer opnieuw"
+    },
+    {
+      "type": "text",
+      "id": "error_retry_text",
+      "label": "Error retry tekst",
+      "default": "Probeer opnieuw"
+    },
+    {
+      "type": "text",
+      "id": "api_endpoint",
+      "label": "API Endpoint URL",
+      "info": "URL naar je backend endpoint die OpenAI aanroept (bijv. /apps/mbp-design-agent/api/generate)",
+      "default": "https://pmpyaidpldhsrqoxwknp.supabase.co/functions/v1/design-agent-generate"
+    },
+    {
+      "type": "header",
+      "content": "Iframe Mode (Optioneel)"
+    },
+    {
+      "type": "checkbox",
+      "id": "use_iframe",
+      "label": "Gebruik iframe mode",
+      "info": "Als ingeschakeld, wordt de Design Agent geladen als embedded iframe in plaats van inline component",
+      "default": false
+    },
+    {
+      "type": "text",
+      "id": "iframe_url",
+      "label": "Iframe URL",
+      "info": "URL naar de standalone Design Agent applicatie (bijv. https://jouw-app.vercel.app)",
+      "default": "https://mijnbuitenplan.lovable.app/design-agent?product={{ product.handle }}"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Color scheme",
+      "default": "scheme-1"
+    },
+    {
+      "type": "header",
+      "content": "Padding"
+    },
+    {
+      "type": "range",
+      "id": "padding-block-start",
+      "label": "Top",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 56
+    },
+    {
+      "type": "range",
+      "id": "padding-block-end",
+      "label": "Bottom",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 56
+    },
+    {
+      "type": "range",
+      "id": "padding-inline-start",
+      "label": "Left",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 0
+    },
+    {
+      "type": "range",
+      "id": "padding-inline-end",
+      "label": "Right",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 0
+    }
+  ],
+  "presets": [
+    {
+      "name": "MBP Design Agent"
+    }
+  ]
+}
+{% endschema %}
+

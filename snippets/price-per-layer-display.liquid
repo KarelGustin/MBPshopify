@@ -1,0 +1,94 @@
+{%- doc -%}
+  Toont prijs per laag in plaats van prijs per m²
+  Gebruikt metafield custom.m2_per_laag
+{%- enddoc -%}
+
+{% liquid
+  assign product = closest.product
+  assign variant = product.selected_or_first_available_variant
+  assign m2_per_laag = product.metafields.custom.m2_per_laag.value | default: 1
+  
+  # Alleen tonen als metafield bestaat
+  if m2_per_laag == blank or m2_per_laag == 0
+    assign show_price_per_layer = false
+  else
+    assign show_price_per_layer = true
+  endif
+  
+  if show_price_per_layer
+    # Bereken prijs per laag (Shopify prijzen zijn in centen)
+    assign price_per_layer = variant.price | divided_by: m2_per_laag
+    
+    # Format prijzen
+    if settings.currency_code_enabled_product_pages
+      assign price_per_m2 = variant.price | money_with_currency
+      assign price_per_layer_formatted = price_per_layer | money_with_currency
+      assign use_currency = true
+    else
+      assign price_per_m2 = variant.price | money
+      assign price_per_layer_formatted = price_per_layer | money
+      assign use_currency = false
+    endif
+  endif
+%}
+
+{% if show_price_per_layer %}
+  <price-per-layer
+    data-m2-per-layer="{{ m2_per_laag }}"
+    data-product-id="{{ product.id }}"
+    class="price-per-layer-wrapper"
+  >
+    <div class="price-display">
+      <div class="price-per-layer">
+        <span class="price-label">{{ 'products.product.price_per_layer' | t | default: 'Prijs per laag:' }}</span>
+        <span class="price-value" ref="pricePerLayerDisplay">{{ price_per_layer_formatted }}</span>
+      </div>
+      <div class="price-per-m2-note">
+        <span class="price-note">({{ price_per_m2 }} {{ 'products.product.per_m2' | t | default: 'per m²' }})</span>
+      </div>
+    </div>
+  </price-per-layer>
+{% else %}
+  {%- comment -%} Fallback naar normale prijs display {%- endcomment -%}
+  {% render 'price', product_resource: product %}
+{% endif %}
+
+{% stylesheet %}
+  .price-per-layer-wrapper {
+    display: block;
+  }
+  
+  .price-display {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-2xs);
+  }
+  
+  .price-per-layer {
+    display: flex;
+    align-items: baseline;
+    gap: var(--gap-xs);
+    flex-wrap: wrap;
+  }
+  
+  .price-label {
+    font-size: var(--font-size--sm);
+    color: var(--color-foreground-secondary);
+  }
+  
+  .price-value {
+    font-size: var(--font-size--lg);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-foreground);
+  }
+  
+  .price-per-m2-note {
+    font-size: var(--font-size--xs);
+    color: var(--color-foreground-secondary);
+  }
+  
+  .price-note {
+    font-style: italic;
+  }
+{% endstylesheet %}
+

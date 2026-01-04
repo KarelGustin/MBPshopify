@@ -1,0 +1,480 @@
+{%- doc -%}
+  Snippet voor m² input veld met automatische berekening van lagen
+  Gebruikt metafield custom.m2_per_laag
+{%- enddoc -%}
+
+{% liquid
+  assign product = closest.product
+  assign m2_per_laag = product.metafields.custom.m2_per_laag.value | default: 1
+  
+  # Alleen tonen als metafield bestaat
+  if m2_per_laag == blank or m2_per_laag == 0
+    assign show_calculator = false
+  else
+    assign show_calculator = true
+  endif
+%}
+
+{% if show_calculator %}
+  {% liquid
+    assign variant = product.selected_or_first_available_variant
+    assign initial_layers = 1
+    assign initial_m2 = m2_per_laag
+    # variant.price = prijs per laag
+    # Totaalprijs = prijs per laag × aantal lagen
+    assign initial_total_price = variant.price | times: initial_layers
+    
+    # Bereken prijs per m²: prijs per laag / m² per laag
+    assign price_per_m2 = variant.price | divided_by: m2_per_laag
+    assign compare_at_price = variant.compare_at_price
+    assign compare_at_price_per_m2 = 0
+    if compare_at_price > 0
+      assign compare_at_price_per_m2 = compare_at_price | divided_by: m2_per_laag
+    endif
+    assign is_on_sale = false
+    if compare_at_price > variant.price
+      assign is_on_sale = true
+    endif
+    
+    if settings.currency_code_enabled_product_pages
+      assign initial_total_price_formatted = initial_total_price | money_with_currency
+      assign price_per_m2_formatted = price_per_m2 | money_with_currency
+      if is_on_sale
+        assign compare_at_price_formatted = compare_at_price_per_m2 | money_with_currency
+      endif
+    else
+      assign initial_total_price_formatted = initial_total_price | money
+      assign price_per_m2_formatted = price_per_m2 | money
+      if is_on_sale
+        assign compare_at_price_formatted = compare_at_price_per_m2 | money
+      endif
+    endif
+  %}
+  
+  <m2-to-layers-calculator
+    data-m2-per-layer="{{ m2_per_laag }}"
+    data-variant-price="{{ variant.price }}"
+    data-compare-at-price="{{ compare_at_price }}"
+    data-product-id="{{ product.id }}"
+    class="m2-calculator-container"
+  >
+    <div class="m2-calculator-wrapper">
+      <div class="m2-calculator-header">
+        <label for="m2-input-{{ section.id }}" class="m2-calculator-label">
+          {{ 'products.product.area_m2' | t | default: 'Oppervlakte (m²)' }}
+        </label>
+        <div class="m2-calculator-unit-price{% if is_on_sale %} m2-calculator-unit-price--sale{% endif %}" ref="unitPriceBadge">
+          <span class="m2-calculator-unit-price__label">{{ 'products.product.per_m2' | t | default: 'per m²' }}</span>
+          {% if is_on_sale %}
+            <s class="m2-calculator-unit-price__compare">{{ compare_at_price_formatted }}</s>
+          {% endif %}
+          <span class="m2-calculator-unit-price__value" ref="unitPriceValue">{{ price_per_m2_formatted }}</span>
+        </div>
+      </div>
+      
+      <div class="m2-calculator-input-section">
+        <div class="m2-input-container">
+          <input
+            type="number"
+            id="m2-input-{{ section.id }}"
+            ref="m2Input"
+            class="m2-input"
+            min="{{ m2_per_laag }}"
+            step="{{ m2_per_laag }}"
+            value="{{ initial_m2 }}"
+            placeholder="{{ m2_per_laag }}"
+            aria-label="{{ 'products.product.area_m2' | t | default: 'Oppervlakte in vierkante meters' }}"
+          >
+          <span class="m2-input-unit">m²</span>
+        </div>
+      </div>
+      
+      <div class="m2-calculator-results">
+        <div class="m2-calculator-result-item">
+          <span class="m2-calculator-result-label">
+            {{ 'products.product.number_of_layers' | t | default: 'Aantal lagen' }}
+          </span>
+          <span class="m2-calculator-result-value" ref="layersDisplay">{{ initial_layers }}</span>
+        </div>
+        
+        <div class="m2-calculator-result-item m2-calculator-result-item--price">
+          <span class="m2-calculator-result-label">
+            {{ 'products.product.total_price' | t | default: 'Totaalprijs' }}
+          </span>
+          <span class="m2-calculator-result-value m2-calculator-result-value--price" ref="totalPriceValue">
+            {{ initial_total_price_formatted }}
+          </span>
+        </div>
+      </div>
+      
+      <div class="m2-calculator-tip">
+        <span class="m2-calculator-tip__icon" aria-hidden="true">💡</span>
+        <span class="m2-calculator-tip__text">
+          {{ 'products.product.m2_tip' | t | default: 'Zorg dat u 5% extra snijverlies meerekend' }}
+        </span>
+      </div>
+      
+      {%- comment -%} Add to Cart button binnen calculator {%- endcomment -%}
+      {%- liquid
+        assign variant = product.selected_or_first_available_variant
+        assign inventory_quantity = variant.inventory_quantity
+        assign inventory_policy = variant.inventory_policy
+        assign can_add_to_cart = false
+        assign add_to_cart_text = 'products.product.unavailable' | t
+        
+        if variant.inventory_management == 'shopify'
+          assign inventory_managed = true
+        endif
+        
+        if variant
+          if variant.quantity_rule.min > variant.inventory_quantity and inventory_managed and inventory_policy == 'deny'
+            assign quantity_rule_soldout = true
+          endif
+          
+          if variant.available
+            assign can_add_to_cart = true
+            assign add_to_cart_text = 'products.product.add_to_cart' | t
+          elsif inventory_managed and inventory_quantity <= 0 and inventory_policy == 'deny' or quantity_rule_soldout
+            assign can_add_to_cart = false
+            assign add_to_cart_text = 'products.product.sold_out' | t
+          else
+            assign can_add_to_cart = false
+            assign add_to_cart_text = 'products.product.unavailable' | t
+          endif
+        endif
+        
+        assign calculator_atc_id = 'M2Calculator-ATC-' | append: section.id
+      -%}
+      <div class="m2-calculator-add-to-cart">
+        {% render 'add-to-cart-button',
+          id: calculator_atc_id,
+          class: 'add-to-cart-button button',
+          can_add_to_cart: can_add_to_cart,
+          product: product,
+          add_to_cart_text: add_to_cart_text,
+          data_testid: 'calculator-add-to-cart'
+        %}
+      </div>
+    </div>
+  </m2-to-layers-calculator>
+{% endif %}
+
+{% stylesheet %}
+  .m2-calculator-container {
+    display: block;
+    width: 100%;
+    margin-block-end: var(--gap-lg);
+  }
+  
+  .m2-calculator-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-md);
+    padding: var(--padding-xl);
+    background-color: var(--color-white);
+    border: 1.5px solid rgb(var(--color-primary-rgb) / 0.15);
+    border-radius: var(--style-border-radius-inputs);
+    box-shadow: 0 2px 8px rgb(var(--color-primary-rgb) / 0.08),
+      0 1px 3px rgb(var(--color-foreground-rgb) / 0.05);
+    transition: all var(--animation-speed) var(--animation-easing);
+  }
+  
+  .m2-calculator-wrapper:hover {
+    box-shadow: 0 4px 16px rgb(var(--color-primary-rgb) / 0.12),
+      0 2px 6px rgb(var(--color-foreground-rgb) / 0.08);
+    border-color: rgb(var(--color-primary-rgb) / 0.25);
+  }
+  
+  .m2-calculator-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-block-end: var(--gap-xs);
+    gap: var(--gap-md);
+  }
+  
+  .m2-calculator-label {
+    display: block;
+    font-size: var(--font-size--sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-foreground-heading);
+    letter-spacing: -0.01em;
+    margin-block-end: var(--gap-xs);
+    flex: 1;
+  }
+
+  .m2-calculator-unit-price {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.125rem;
+    padding: var(--padding-xs) var(--padding-sm);
+    background-color: rgb(var(--color-foreground-rgb) / 0.03);
+    border-radius: var(--style-border-radius-inputs);
+    border: 1px solid rgb(var(--color-foreground-rgb) / 0.08);
+    transition: all var(--animation-speed) var(--animation-easing);
+  }
+
+  .m2-calculator-unit-price--sale {
+    background: linear-gradient(135deg, #34C759 0%, #30D158 100%);
+    border-color: #30D158;
+    box-shadow: 0 2px 8px rgba(52, 199, 89, 0.25),
+      0 1px 3px rgba(52, 199, 89, 0.15);
+    transform: translateY(0);
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .m2-calculator-unit-price--sale:hover {
+    box-shadow: 0 4px 12px rgba(52, 199, 89, 0.3),
+      0 2px 6px rgba(52, 199, 89, 0.2);
+    transform: translateY(-1px);
+  }
+
+  .m2-calculator-unit-price--sale .m2-calculator-unit-price__label {
+    color: #FFFFFF;
+    opacity: 0.95;
+    font-weight: 500;
+  }
+
+  .m2-calculator-unit-price--sale .m2-calculator-unit-price__value {
+    color: #FFFFFF;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .m2-calculator-unit-price--sale .m2-calculator-unit-price__compare {
+    color: #FFFFFF;
+    opacity: 0.75;
+    text-decoration-color: rgba(255, 255, 255, 0.6);
+  }
+
+  .m2-calculator-unit-price__label {
+    font-size: 0.625rem;
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    opacity: 0.7;
+    line-height: 1;
+  }
+
+  .m2-calculator-unit-price__value {
+    font-size: var(--font-size--sm);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-foreground-heading);
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  .m2-calculator-unit-price--sale .m2-calculator-unit-price__value {
+    color: var(--color-primary);
+  }
+
+  .m2-calculator-unit-price__compare {
+    font-size: 0.6875rem;
+    font-weight: var(--font-weight-normal);
+    color: var(--color-foreground-secondary);
+    opacity: 0.6;
+    text-decoration: line-through;
+    text-decoration-thickness: 1px;
+    line-height: 1;
+  }
+  
+  .m2-calculator-input-section {
+    width: 100%;
+  }
+  
+  .m2-input-container {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-md);
+    border: 1.5px solid rgb(var(--color-primary-rgb) / 0.2);
+    border-radius: var(--style-border-radius-inputs);
+    padding: var(--padding-lg) var(--padding-xl);
+    background-color: var(--color-white);
+    transition: all var(--animation-speed) var(--animation-easing);
+    box-shadow: 0 1px 3px rgb(var(--color-primary-rgb) / 0.06);
+  }
+  
+  .m2-input-container:hover {
+    border-color: rgb(var(--color-primary-rgb) / 0.35);
+    box-shadow: 0 2px 8px rgb(var(--color-primary-rgb) / 0.1);
+  }
+  
+  .m2-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    font-size: var(--font-size--xl);
+    font-family: var(--font-body--family);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-foreground);
+    outline: none;
+    width: 100%;
+    padding: 0;
+    transition: color var(--animation-speed) var(--animation-easing);
+  }
+  
+  .m2-input::placeholder {
+    color: var(--color-foreground-secondary);
+    opacity: 0.4;
+    font-weight: var(--font-weight-normal);
+  }
+  
+  .m2-input:focus {
+    outline: none;
+  }
+  
+  .m2-input-container:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 4px rgb(var(--color-primary-rgb) / 0.15),
+      0 4px 16px rgb(var(--color-primary-rgb) / 0.12);
+    background-color: var(--color-white);
+  }
+  
+  .m2-input.m2-input-adjusted {
+    animation: m2InputAdjust 0.35s var(--animation-easing);
+  }
+  
+  @keyframes m2InputAdjust {
+    0% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.03);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  
+  .m2-input-unit {
+    font-size: var(--font-size--md);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    white-space: nowrap;
+    opacity: 0.75;
+  }
+  
+  .m2-calculator-results {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap-md);
+    padding-block-start: var(--padding-md);
+    border-top: 1.5px solid rgb(var(--color-primary-rgb) / 0.1);
+  }
+  
+  .m2-calculator-result-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-2xs);
+  }
+  
+  .m2-calculator-result-item--price {
+    text-align: right;
+    align-items: flex-end;
+  }
+  
+  .m2-calculator-result-label {
+    font-size: var(--font-size--xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-foreground-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    opacity: 0.7;
+    margin-block-end: 0.125rem;
+  }
+  
+  .m2-calculator-result-value {
+    font-size: var(--font-size--lg);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-foreground-heading);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  
+  .m2-calculator-result-value--price {
+    color: var(--color-primary);
+    font-size: var(--font-size--xl);
+    font-weight: var(--font-weight-bold);
+    letter-spacing: -0.025em;
+  }
+  
+  .m2-calculator-tip {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-xs);
+    padding: var(--padding-sm) var(--padding-md);
+    background-color: rgb(var(--color-primary-rgb) / 0.05);
+    border: 1px solid rgb(var(--color-primary-rgb) / 0.1);
+    border-radius: var(--style-border-radius-inputs);
+    margin-block-start: var(--gap-sm);
+    font-size: var(--font-size--xs);
+    color: var(--color-foreground-secondary);
+    line-height: 1.4;
+  }
+  
+  .m2-calculator-tip__icon {
+    font-size: var(--font-size--sm);
+    flex-shrink: 0;
+    opacity: 0.8;
+  }
+  
+  .m2-calculator-tip__text {
+    flex: 1;
+  }
+  
+  .m2-calculator-add-to-cart {
+    margin-block-start: var(--gap-md);
+    padding-block-start: var(--padding-md);
+    border-top: 1.5px solid rgb(var(--color-primary-rgb) / 0.1);
+  }
+  
+  .m2-calculator-add-to-cart .add-to-cart-button {
+    width: 100%;
+    padding-block: var(--padding-lg);
+  }
+  
+  /* Responsive adjustments */
+  @media screen and (max-width: 749px) {
+    .m2-calculator-wrapper {
+      padding: var(--padding-lg);
+      gap: var(--gap-md);
+    }
+    
+    .m2-input-container {
+      padding: var(--padding-md) var(--padding-lg);
+    }
+    
+    .m2-input {
+      font-size: var(--font-size--lg);
+    }
+    
+    .m2-calculator-results {
+      grid-template-columns: 1fr;
+      gap: var(--gap-sm);
+    }
+    
+    .m2-calculator-result-item--price {
+      text-align: left;
+      align-items: flex-start;
+      padding-block-start: var(--padding-sm);
+      border-top: 1.5px solid rgb(var(--color-primary-rgb) / 0.08);
+    }
+    
+    .m2-calculator-result-value {
+      font-size: var(--font-size--md);
+    }
+    
+    .m2-calculator-result-value--price {
+      font-size: var(--font-size--lg);
+    }
+  }
+  
+  @media screen and (min-width: 750px) {
+    .m2-calculator-wrapper {
+      max-width: 100%;
+    }
+  }
+{% endstylesheet %}
+
